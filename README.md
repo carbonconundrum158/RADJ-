@@ -27,7 +27,7 @@ A 6-axis robot arm that picks a vinyl record from a numbered box, places it on a
 |---|---|
 | Find slot (ArUco + classifier) | Drop the needle |
 | Grab, place on turntable | Flip the record |
-| Return from hand-off stand | Stand the record in the hand-off stand |
+| Return from Record Player |
 
 The slot classifier is the only machine-learning model in version 1. Everything else uses taught positions and simple geometry.
 
