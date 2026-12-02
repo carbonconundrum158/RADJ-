@@ -27,15 +27,22 @@ A 3D-printed robot arm that fetches a requested vinyl LP from a 38-slot crate, s
 6. **Play** — a person drops the needle and flips.
 7. **Return** — the person stands the record in a hand-off stand; RADJ returns it to its slot and updates the database.
 
-```
-                          Ethernet (audio)
-Billy Bass (Pi 3) ◄──────────────────────► ML desktop (GTX 1080)
-wake word, mic,                            Whisper · Ollama 7–8B · Piper
-speaker, motors                            training · embeddings
-                                                   │ music request → search → slot
-                                                   ▼
-web page ────────────────────────────────► RADJ brain (laptop) ──USB / G-code──► FLY Super8 Pro ──► Thor
-overhead camera ─► ArUco + slot CNN ──────►  search · cameras · arm control        7 steppers + gripper servo
+```mermaid
+flowchart LR
+    billy["<b>Billy Bass · Pi 3</b><br/>wake word, mic,<br/>speaker, motors"]
+    desktop["<b>ML desktop · GTX 1080</b><br/>Whisper · Ollama 7–8B · Piper<br/>training · embeddings"]
+    web["<b>Web page</b><br/>phone or browser"]
+    cam["<b>Overhead camera</b><br/>ArUco + slot CNN"]
+    laptop["<b>RADJ brain · laptop</b><br/>search · cameras · arm control"]
+    fly["<b>FLY Super8 Pro</b><br/>7 steppers + gripper servo"]
+    thor["<b>Thor arm</b>"]
+
+    billy <-- "Ethernet (audio)" --> desktop
+    desktop -- "music request → slot" --> laptop
+    web --> laptop
+    cam --> laptop
+    laptop -- "USB · G-code" --> fly
+    fly --> thor
 ```
 
 Everything stays on the home network: no internet connection or API costs needed once the models are downloaded.
