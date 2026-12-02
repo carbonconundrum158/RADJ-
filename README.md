@@ -33,18 +33,16 @@ A 3D-printed six-axis robot arm that fetches a requested vinyl LP from a 38-slot
 ```mermaid
 flowchart LR
     billy["<b>Billy Bass · Pi 3</b><br/>wake word, mic,<br/>speaker, motors"]
-    desktop["<b>ML desktop · GTX 1080</b><br/>Whisper · Ollama 7–8B · Piper<br/>training · embeddings"]
+    desktop["<b>RADJ brain · desktop (GTX 1080)</b><br/>arm control · search · web page<br/>cameras · ArUco · slot CNN<br/>Whisper · Ollama 7–8B · Piper"]
     web["<b>Web page</b>"]
-    cam["<b>Overhead camera</b><br/>ArUco + slot CNN"]
-    laptop["<b>RADJ brain · laptop</b><br/>search · cameras · arm control"]
+    cam["<b>Overhead camera</b>"]
     fly["<b>FLY Super8 Pro</b><br/>7 steppers + gripper servo"]
     thor["<b>Thor arm</b>"]
 
     billy <-- "Ethernet (audio)" --> desktop
-    desktop -- "music request → slot" --> laptop
-    web --> laptop
-    cam --> laptop
-    laptop -- "USB · G-code" --> fly
+    web <--> desktop
+    cam --> desktop
+    desktop -- "USB · G-code" --> fly
     fly --> thor
 ```
 
@@ -56,8 +54,7 @@ flowchart LR
 | Gripper | Thor's MG995 gripper with custom 2 mm jaw blades (v3) |
 | Motion controller | Mellow FLY Super8 Pro (STM32H723, RepRapFirmware, A4988); one driver spare |
 | Power | Salvaged Rostock 12 V PSU; 5–6 V buck converter for the servo |
-| Brain | Old laptop, headless Ubuntu Server: arm control, cameras, slot CNN, search, web page |
-| ML desktop | i7-4770K + GTX 1080 (8 GB): training, local chat model, speech-to-text, embeddings |
+| Brain | Old desktop, i7-4770K + GTX 1080 (8 GB), headless Ubuntu Server: arm control, cameras, slot CNN, search, web page, training, local chat model, speech-to-text |
 | Voice | Big Mouth Billy Bass with a Raspberry Pi 3 (second Pi 3 spare) |
 | Cameras | Fixed overhead USB camera (v1); wrist camera later on a high-flex cable |
 | Crate | 327 mm inside, 12.6 mm walls; 38 slots at 9.5 mm pitch; 12" LPs, stored bare |
@@ -91,7 +88,7 @@ Locating (ArUco [1]), placing (taught pose + spindle cone), motion (ikpy with Th
 
 - **Catalog:** records, slots and Discogs/MusicBrainz metadata in SQLite.
 - **Search:** BM25 [4] → sentence embeddings [5] → hybrid; CLIP [6] cover embeddings identify the album in hand.
-- **Voice:** based on [billy-b-assistant](https://github.com/Thokoop/billy-b-assistant). The Pi 3 runs the wake word (openWakeWord), mic, speaker and motors; the ML desktop runs faster-whisper [7], Ollama (7–8B, 4-bit) and Piper over wired Ethernet. Offline, no API costs; requires a fork replacing the OpenAI Realtime calls.
+- **Voice:** based on [billy-b-assistant](https://github.com/Thokoop/billy-b-assistant). The Pi 3 runs the wake word (openWakeWord), mic, speaker and motors; it sends audio over wired Ethernet to the desktop, which runs faster-whisper [7], Ollama (7–8B, 4-bit) and Piper. Offline, no API costs; requires a fork replacing the OpenAI Realtime calls.
 
 ## 4 Results
 
@@ -117,7 +114,7 @@ The descent check exposed a fault in v13 (label pad and nut bosses inside the re
 | Fine-tuned MobileNetV3-small | Main model |
 | Off-the-shelf OCR (optional) | Training-free reference |
 
-Metrics: accuracy, macro-F1, **false-accept rate vs reject rate** across τ, confusions, and inference time (laptop vs Pi 3). Ablations: synthetic vs synthetic + real data; augmentation on/off. v2 retrieval: MRR, recall@k and nDCG on written test queries.
+Metrics: accuracy, macro-F1, **false-accept rate vs reject rate** across τ, confusions, and inference time (desktop vs Pi 3). Ablations: synthetic vs synthetic + real data; augmentation on/off. v2 retrieval: MRR, recall@k and nDCG on written test queries.
 
 ## 6 Setup and deployment
 
@@ -139,17 +136,17 @@ sudo cp deploy/radj.service /etc/systemd/system/ && sudo systemctl enable --now 
 git pull && .venv/bin/pip install -r requirements.txt && sudo systemctl restart radj
 ```
 
-- Laptop: Ubuntu Server 24.04, `http://radj.local:8000`, SSH `radj.local`.
+- Desktop: Ubuntu Server 24.04 + NVIDIA driver, `http://radj.local:8000`, SSH `radj.local`.
 - udev names the board `/dev/radj-board`; cameras use `/dev/v4l/by-id/`; settings in an untracked `config.yaml`.
-- Buttons and e-stop wire to the FLY board's spare inputs (no GPIO on a laptop).
-- ML desktop: Ollama, faster-whisper and Piper as network services (v3), plus model training.
+- Buttons and e-stop wire to the FLY board's spare inputs (no GPIO on a desktop).
+- Ollama, faster-whisper and Piper run on the same desktop as separate services (v3); models train on its GPU.
 
 ## 7 Roadmap
 
 - [ ] Slot-check CNN: dataset, baselines, fine-tune, report (Dec 2026)
 - [ ] Print sleeve v16 + jaw blades v3; test docking by hand
 - [ ] Print and assemble Thor; wire the FLY board; configure RepRapFirmware
-- [ ] Laptop setup + FastAPI skeleton + web page
+- [ ] Desktop setup + FastAPI skeleton + web page
 - [ ] **v1:** 20 consecutive fetch-and-return cycles (Feb 2027)
 - [ ] **v2:** catalog, search, cover recognition
 - [ ] **v3:** Billy Bass voice, offline
