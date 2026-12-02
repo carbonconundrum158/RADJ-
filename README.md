@@ -28,6 +28,32 @@ A 3D-printed six-axis robot arm that fetches a requested vinyl LP from a 38-slot
 
 **Out of scope for v1:** flipping, needle drop and end-of-side detection (done by a person), voice, and storage beyond one crate.
 
+**v1 — fetch by slot, verified before every grasp**
+
+```mermaid
+flowchart LR
+    A["Web page<br/>slot number"] --> B["Locate crate<br/>4 ArUco tiles"] --> C{{"Slot check<br/>CNN ≥ 0.95"}}
+    C -- yes --> D["Dock and grab<br/>keys + jaws"] --> E["Place<br/>taught pose"] --> F["Play and flip<br/>by a person"] --> G["Return<br/>update database"]
+    C -- "low confidence" --> S["Stop<br/>retake once first"]
+```
+
+**v2 — ask in words; search finds the slot**
+
+```mermaid
+flowchart LR
+    A["Typed request"] --> B{{"Catalog search<br/>BM25 → dense → hybrid"}} --> C["Best match<br/>album → slot"] --> D["v1 fetch"] --> E{{"Cover check<br/>CLIP: right album?"}} --> F["Place and play<br/>or stop if wrong"]
+    K[("Record catalog<br/>SQLite, Discogs")] <--> B
+```
+
+**v3 — talk to Billy; everything runs offline**
+
+```mermaid
+flowchart LR
+    A["Wake word<br/>Billy's Pi 3"] -- "audio over Ethernet" --> B["Speech to text<br/>Whisper"] --> C{{"Chat model<br/>Ollama 7–8B"}}
+    C -- "music request" --> D["v2 search"] --> E["v1 fetch and play"]
+    C -- "always replies" --> R["Spoken reply<br/>Piper"] -- "audio over Ethernet" --> S["Billy speaks<br/>mouth and tail"]
+```
+
 ## 2 System
 
 ```mermaid
