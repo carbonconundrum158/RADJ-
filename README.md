@@ -28,10 +28,17 @@ A 3D-printed robot arm that fetches a requested vinyl LP from a 38-slot crate, s
 7. **Return** — the person stands the record in a hand-off stand; RADJ returns it to its slot and updates the database.
 
 ```
-web page ─► FastAPI brain (laptop) ─► G-code over USB ─► FLY Super8 Pro ─► 7 steppers + gripper servo
-                │
-     overhead camera ─► ArUco + slot CNN (ONNX)
+                          Ethernet (audio)
+Billy Bass (Pi 3) ◄──────────────────────► ML desktop (GTX 1080)
+wake word, mic,                            Whisper · Ollama 7–8B · Piper
+speaker, motors                            training · embeddings
+                                                   │ music request → search → slot
+                                                   ▼
+web page ────────────────────────────────► RADJ brain (laptop) ──USB / G-code──► FLY Super8 Pro ──► Thor
+overhead camera ─► ArUco + slot CNN ──────►  search · cameras · arm control        7 steppers + gripper servo
 ```
+
+Everything stays on the home network: no internet connection or API costs needed once the models are downloaded.
 
 ---
 
@@ -43,7 +50,9 @@ web page ─► FastAPI brain (laptop) ─► G-code over USB ─► FLY Super8 
 | Gripper | Thor's MG995 gripper with custom 2 mm jaw blades carrying docking keys (v3) |
 | Controller | Mellow FLY Super8 Pro (H723, RepRapFirmware, A4988) — does all real-time motion; one driver spare |
 | Power | Salvaged Rostock 12 V PSU; 5–6 V buck converter for the servo |
-| Brain | Old laptop, headless Ubuntu Server (no Pi 5). Two old Pi 3s: one for Billy (v3), one spare |
+| Brain | Old laptop, headless Ubuntu Server (no Pi 5): arm control, cameras, slot CNN, search, web page |
+| ML desktop | Old desktop, i7-4770K + GTX 1080 (8 GB): model training, local chat model, speech-to-text, catalog embeddings |
+| Billy | Big Mouth Billy Bass with an old Pi 3 inside (v3); a second Pi 3 is a spare |
 | Cameras | Fixed overhead USB camera (v1); wrist USB camera later on a high-flex cable |
 | Crate | 327 mm inside, 12.6 mm walls; 38 slots at 9.5 mm pitch; 12" LPs only, stored bare |
 
@@ -76,7 +85,7 @@ Locating (ArUco), placing (taught positions + spindle cone), arm motion (IK with
 
 - **Catalog:** records, slots and metadata (Discogs / MusicBrainz) in SQLite, updated on every move.
 - **Search:** BM25 → dense embeddings → hybrid; evaluated with MRR, recall@k, nDCG. Cover embeddings (CLIP / DINOv2) identify the album in hand.
-- **Voice:** Billy Bass via [billy-b-assistant](https://github.com/Thokoop/billy-b-assistant) on a Pi 3, linked by Home Assistant, MQTT (`billy/say`) or a `play_record` tool. Local option: openWakeWord + faster-whisper + Ollama + Piper on the laptop.
+- **Voice (v3):** Billy Bass based on [billy-b-assistant](https://github.com/Thokoop/billy-b-assistant). Billy's Pi 3 controls the fish (wake word with openWakeWord, mic, speaker, motors) and sends the model work to the **ML desktop over wired Ethernet**: speech-to-text (faster-whisper), the chat model (Ollama, 7–8B at 4-bit, fits the GTX 1080's 8 GB) and the voice (Piper). Fully offline, no API costs; needs a fork of billy-b-assistant that replaces its OpenAI Realtime calls. Music requests go to RADJ's search on the laptop.
 
 ---
 
@@ -88,7 +97,7 @@ One Python **FastAPI** service on the laptop:
 - **Vision:** OpenCV, ArUco, ONNX Runtime
 - **Catalog & search:** SQLite, `rank_bm25`, `sentence-transformers`
 - **Web page:** search, slot map, live camera, status, stop button
-- **Ollama** runs as a separate service (v3)
+- **On the ML desktop:** Ollama, faster-whisper and Piper as network services (v3), plus model training
 
 ### Repository layout (planned)
 
