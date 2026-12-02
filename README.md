@@ -1,153 +1,134 @@
-# RADJ — Robot Arm Disc Jockey
+RADJ — Robot Arm Disc Jockey
 
-A 3D-printed robot arm that fetches a requested vinyl LP from a 38-slot crate, sets it on the turntable, and puts it back afterwards. Positions come from geometry (ArUco markers + taught poses); machine learning is layered on in stages — a slot-check CNN, then record search, then a voice assistant.
+A 3D-printed six-axis robot arm that fetches a requested vinyl LP from a 38-slot crate, places it on a turntable and returns it afterwards. Slots are located geometrically with ArUco markers; a fine-tuned CNN verifies each slot before grasping, so the robot fails safe instead of guessing. Later versions add natural-language record search (v2) and an offline Billy Bass voice assistant (v3).
 
-> **Status (Dec 2026):** the slot-check CNN is in progress (also a class project). Arm parts are arriving and printing; sleeve design v16 with docking jaws v3 is ready for test prints. **v1 target: late February 2027.**
+Status (Dec 2026): sleeve v16 and docking jaw blades v3 are designed and verified in simulation; the slot-check CNN is in progress (also a class project); arm parts are arriving. v1 target: late February 2027.
 
----
+Contents
+Scope
+System
+Methods
+Results
+Planned experiments
+Setup and deployment
+Roadmap
+References and credits
+1 Scope
+Version	Adds	Accepted when
+v1 — Arm + CNN check	Fetch by slot from a web page; ArUco locates the crate; the CNN confirms the slot; docking keys align the gripper; the record is placed and returned; a database tracks slot contents	20 consecutive fetch-and-return cycles
+v2 — Information retrieval	Requests in words: BM25 → dense → hybrid search; cover recognition confirms the album	A typed request fetches the right record
+v3 — Billy Bass voice	Wake word → speech-to-text → v2 search → Billy announces, RADJ fetches; fully offline	A spoken request plays the right record
+v4+	Loader/flipper station, automatic flip, end-of-side detection, needle drop, more storage	—
 
-## Versions
+Out of scope for v1: flipping, needle drop and end-of-side detection (done by a person), voice, and storage beyond one crate.
 
-| Version | Adds | Done when |
-|---|---|---|
-| **v1 — Arm + CNN check** | Fetch by slot from a web page. ArUco locates the crate, the CNN confirms the slot before grasping, docking keys align the gripper, the record is placed and returned. A database tracks slot contents. | Any of the 38 slots fetched and returned reliably (e.g. 20 in a row) |
-| **v2 — Information retrieval** | Ask in words, not slot numbers: BM25 → dense → hybrid search over the record catalog; cover/label recognition confirms the album. | A typed request ("that Jeff Beck instrumental album") fetches the right record |
-| **v3 — Billy Bass voice** | A Big Mouth Billy Bass becomes the front end: wake word → speech-to-text → v2 search → Billy announces, RADJ fetches. | A spoken request plays the right record |
-| **v4+ — Ideas** | Loader/flipper station, automatic flip, end-of-side detection, needle drop, more storage (rail or tower). | — |
+2 System
+Ethernet (audio)
+music request → slot
+USB · G-code
+<b> Billy Bass · Pi 3 </b>wake word, mic,speaker, motors
+<b> ML desktop · GTX 1080</b>Whisper · Ollama 7–8B ·Pipertraining · embeddings
+<b> Web page </b>
+<b> Overhead camera</b>ArUco + slot CNN
+<b> RADJ brain · laptop</b>search · cameras · armcontrol
+<b> FLY Super8 Pro </b>7 steppers + gripper servo
+<b> Thor arm </b>
 
-**Out of scope for v1:** flipping, needle drop and end-of-side detection (a person does these), voice, and storage beyond one crate.
+v1 cycle: request → locate crate (ArUco) → pause and verify slot (CNN) → dock and grab → place on turntable (taught pose + spindle cone) → person plays and flips → person stands record in hand-off stand → RADJ returns it and updates the database.
 
-## How v1 works
+Component	Choice
+Arm	Thor, 6 axes, 7 NEMA 17 steppers (joint 2 uses two), ABS on a Bambu P1S
+Gripper	Thor's MG995 gripper with custom 2 mm jaw blades (v3)
+Motion controller	Mellow FLY Super8 Pro (STM32H723, RepRapFirmware, A4988); one driver spare
+Power	Salvaged Rostock 12 V PSU; 5–6 V buck converter for the servo
+Brain	Old laptop, headless Ubuntu Server: arm control, cameras, slot CNN, search, web page
+ML desktop	i7-4770K + GTX 1080 (8 GB): training, local chat model, speech-to-text, embeddings
+Voice	Big Mouth Billy Bass with a Raspberry Pi 3 (second Pi 3 spare)
+Cameras	Fixed overhead USB camera (v1); wrist camera later on a high-flex cable
+Crate	327 mm inside, 12.6 mm walls; 38 slots at 9.5 mm pitch; 12" LPs, stored bare
+3 Methods
+3.1 Record storage and docking
+Sleeve v16 (TPU, one per slot): hook tabs over the crate walls, M3×25 bolt + captive nut each end; 329 mm body in two halves joined by a 20 mm glued half-lap; printed upside down without supports; ~90 g each (~4 kg for 38).
+Guides: funnel mouth (9.1 → 7.1 mm) and a 3 mm bottom guide; six windows per wall.
+Docking: two 8 × 1 mm keys per jaw blade, 80 mm apart, enter keyways that taper from 54 mm at the rim to 8.8 mm where the keys seat — fixing position and yaw before the jaws grip or release.
+Markers: printed slot tags (9.2 × 18 mm) and four ArUco corner tiles (DICT_4X4_50, IDs 40–43); black, filament swap to white at 1.6 mm.
+3.2 Slot verification
 
-1. **Request** — pick a record on the web page; the database returns its slot.
-2. **Locate** — the overhead camera finds the crate's 4 ArUco tiles; the slot is a fixed offset from them.
-3. **Check** — the arm pauses above the slot; the CNN confirms the slot (and its neighbours) above ~95% confidence, or stops.
-4. **Grab** — jaws slide into the sleeve, docking keys centre the gripper, the jaws close and lift.
-5. **Place** — the record goes onto the turntable at a taught position, guided by a spindle cone.
-6. **Play** — a person drops the needle and flips.
-7. **Return** — the person stands the record in a hand-off stand; RADJ returns it to its slot and updates the database.
+The four ArUco tiles give a homography H to a top-down view; each tag crop c_k is cut at a fixed offset. A classifier f_θ outputs a distribution over the 38 slots. A grasp at target s* is accepted only if:
 
-```mermaid
-flowchart LR
-    billy["<b>Billy Bass · Pi 3</b><br/>wake word, mic,<br/>speaker, motors"]
-    desktop["<b>ML desktop · GTX 1080</b><br/>Whisper · Ollama 7–8B · Piper<br/>training · embeddings"]
-    web["<b>Web page</b><br/>phone or browser"]
-    cam["<b>Overhead camera</b><br/>ArUco + slot CNN"]
-    laptop["<b>RADJ brain · laptop</b><br/>search · cameras · arm control"]
-    fly["<b>FLY Super8 Pro</b><br/>7 steppers + gripper servo"]
-    thor["<b>Thor arm</b>"]
+argmax f(c_s*) = s* with probability ≥ τ (≈ 0.95), and
+the neighbouring crops read s* − 1 and s* + 1.
 
-    billy <-- "Ethernet (audio)" --> desktop
-    desktop -- "music request → slot" --> laptop
-    web --> laptop
-    cam --> laptop
-    laptop -- "USB · G-code" --> fly
-    fly --> thor
-```
+Otherwise the image is retaken once, then the robot stops.
 
-Everything stays on the home network: no internet connection or API costs needed once the models are downloaded.
+Model: fine-tuned timm/mobilenetv3_small_100 [2, 3], 38 classes, ONNX.
+Data: auto-labelled — ArUco rectifies each video frame and tags are labelled by position (38 crops/frame), plus synthetic renders; split by video. Every confirmed grasp is logged as new data.
+3.3 Non-ML components (v1)
 
----
+Locating (ArUco [1]), placing (taught pose + spindle cone), motion (ikpy with Thor's URDF), grip check (simple image check). Candidate learned upgrades: turntable state classifier, record/side recognition, grip check, spindle finder, learned motion.
 
-## Hardware
+3.4 Retrieval and voice (v2–v3)
+Catalog: records, slots and Discogs/MusicBrainz metadata in SQLite.
+Search: BM25 [4] → sentence embeddings [5] → hybrid; CLIP [6] cover embeddings identify the album in hand.
+Voice: based on billy-b-assistant. The Pi 3 runs the wake word (openWakeWord), mic, speaker and motors; the ML desktop runs faster-whisper [7], Ollama (7–8B, 4-bit) and Piper over wired Ethernet. Offline, no API costs; requires a fork replacing the OpenAI Realtime calls.
+4 Results
 
-| Part | Details |
-|---|---|
-| Arm | [Thor](http://thor.angel-lm.com) open-source 6-axis arm (7 steppers; joint 2 uses two), printed in ABS on a Bambu P1S (21 plates, assembly-guide order) |
-| Gripper | Thor's MG995 gripper with custom 2 mm jaw blades carrying docking keys (v3) |
-| Controller | Mellow FLY Super8 Pro (H723, RepRapFirmware, A4988) — does all real-time motion; one driver spare |
-| Power | Salvaged Rostock 12 V PSU; 5–6 V buck converter for the servo |
-| Brain | Old laptop, headless Ubuntu Server (no Pi 5): arm control, cameras, slot CNN, search, web page |
-| ML desktop | Old desktop, i7-4770K + GTX 1080 (8 GB): model training, local chat model, speech-to-text, catalog embeddings |
-| Billy | Big Mouth Billy Bass with an old Pi 3 inside (v3); a second Pi 3 is a spare |
-| Cameras | Fixed overhead USB camera (v1); wrist USB camera later on a high-flex cable |
-| Crate | 327 mm inside, 12.6 mm walls; 38 slots at 9.5 mm pitch; 12" LPs only, stored bare |
+Docking simulation — sleeve v16, jaw blades v3 and a 12" record (r = 152.4 mm) modelled as solids; collisions checked seated and at 0.5–1 mm steps over a 130 mm descent.
 
-### Record sleeves and docking
+Case	Result
+Seated (incl. both neighbouring sleeves and records)	No overlap
+Aligned descent	Collision-free
+Along-slot offset ≤ 3.5 mm	Keys guided to centre by the taper in the last 4–7.5 mm
+Along-slot offset ≥ 4 mm	Record edge contacts the sleeve's inner ends ~95 mm above the seat
+Across-slot offset 0.5 mm	Collision-free
+Pick, jaws opened 0.5 mm per side	Collision-free
 
-- **Sleeve v16** (TPU, one per slot): hook tabs over the crate walls, M3×25 bolt + captive nut each end; two halves glued at a 20 mm half-lap; printed upside down, no supports; ~90 g each (~4 kg for 38).
-- **Funnel** (9.1 → 7.1 mm) and a 3 mm bottom guide keep the record upright and centred.
-- **Docking:** two 8 × 1 mm keys on each jaw blade drop into keyways that taper from 54 mm at the rim to 8.8 mm — locking the gripper before it grips or releases.
-- **Simulated aim tolerance:** ±3.5 mm along the slot, ±0.5 mm across.
-- **Slot tags** (9.2 × 18 mm, stacked digits) and **4 ArUco corner tiles** (`DICT_4X4_50`, IDs 40–43): print black, swap to white at 1.6 mm.
+The descent check exposed a fault in v13 (label pad and nut bosses inside the record's swept path), fixed in v15. Flush inner ends are expected to raise along-slot tolerance to ~±8 mm.
 
----
+5 Planned experiments
+Slot check	Purpose
+Template matching	Non-ML baseline
+From-scratch CNN	Effect of pretraining
+Fine-tuned MobileNetV3-small	Main model
+Off-the-shelf OCR (optional)	Training-free reference
 
-## Machine learning
+Metrics: accuracy, macro-F1, false-accept rate vs reject rate across τ, confusions, and inference time (laptop vs Pi 3). Ablations: synthetic vs synthetic + real data; augmentation on/off. v2 retrieval: MRR, recall@k and nDCG on written test queries.
 
-### Slot check (v1)
-
-The CNN doesn't locate slots — geometry does. It **confirms** the slot right before grasping, reading the neighbours too so a one-slot error can be corrected.
-
-- **Model:** fine-tuned Hugging Face `timm/mobilenetv3_small_100`, 38 classes, exported to ONNX.
-- **Data:** labelled automatically — ArUco flattens each video frame and each tag is labelled by position (38 crops/frame), plus synthetic renders. Split by video, not frame.
-- **Baselines (class report):** template matching and a from-scratch CNN; report accuracy, slot confusions, confidence threshold vs errors, and speed (laptop vs Pi 3).
-- Every confirmed grab is logged as new training data.
-
-### Everything else in v1 is non-ML
-
-Locating (ArUco), placing (taught positions + spindle cone), arm motion (IK with Thor's URDF), grip check (simple image check). Later ML upgrades: turntable state classifier, record/side recognition, grip check, spindle finder, learned motion.
-
-### Retrieval and voice (v2–v3)
-
-- **Catalog:** records, slots and metadata (Discogs / MusicBrainz) in SQLite, updated on every move.
-- **Search:** BM25 → dense embeddings → hybrid; evaluated with MRR, recall@k, nDCG. Cover embeddings (CLIP / DINOv2) identify the album in hand.
-- **Voice (v3):** Billy Bass based on [billy-b-assistant](https://github.com/Thokoop/billy-b-assistant). Billy's Pi 3 controls the fish (wake word with openWakeWord, mic, speaker, motors) and sends the model work to the **ML desktop over wired Ethernet**: speech-to-text (faster-whisper), the chat model (Ollama, 7–8B at 4-bit, fits the GTX 1080's 8 GB) and the voice (Piper). Fully offline, no API costs; needs a fork of billy-b-assistant that replaces its OpenAI Realtime calls. Music requests go to RADJ's search on the laptop.
-
----
-
-## Software
-
-One Python **FastAPI** service on the laptop:
-
-- **Arm:** pyserial → G-code to the FLY board; ikpy for inverse kinematics
-- **Vision:** OpenCV, ArUco, ONNX Runtime
-- **Catalog & search:** SQLite, `rank_bm25`, `sentence-transformers`
-- **Web page:** search, slot map, live camera, status, stop button
-- **On the ML desktop:** Ollama, faster-whisper and Piper as network services (v3), plus model training
-
-### Repository layout (planned)
-
-```
+6 Setup and deployment
 radj/
-├── cad/          # sleeves, jaws, tags (STL + generator scripts)
+├── cad/          # sleeves, jaws, tags (STL + generator scripts, descent simulation)
 ├── thor_plates/  # Thor print plates in assembly order
-├── vision/       # ArUco auto-labelling, synthetic tags, training notebook, inference
+├── vision/       # ArUco auto-labelling, synthetic tags, training, inference
 ├── radj/         # FastAPI app: arm control, IK, catalog/search, web page
 ├── firmware/     # RepRapFirmware config
 └── docs/
-```
-
-### Deploy (laptop, Ubuntu Server 24.04)
-
-```bash
+bash
 git clone https://github.com/<you>/radj.git ~/radj && cd ~/radj
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 sudo cp deploy/radj.service /etc/systemd/system/ && sudo systemctl enable --now radj
-# update:
+# update (only while the arm is idle):
 git pull && .venv/bin/pip install -r requirements.txt && sudo systemctl restart radj
-```
-
-- Reach it at `http://radj.local:8000` (SSH: `ssh you@radj.local`).
-- A udev rule names the board `/dev/radj-board`; cameras use `/dev/v4l/by-id/` paths; settings live in an untracked `config.yaml`.
-- Never restart mid-move — deploys only when the arm is idle.
-- Buttons and e-stop wire to the FLY board's spare inputs (a laptop has no GPIO).
-
----
-
-## Roadmap
-
-- [ ] Slot-check CNN: dataset, baselines, fine-tune, report (Dec 2026)
-- [ ] Test-print sleeve v16 + jaw blades v3; check docking by hand
-- [ ] Print and assemble Thor; wire the FLY board; configure RepRapFirmware
-- [ ] Laptop setup + FastAPI skeleton + web page
-- [ ] **v1:** fetch → place → return, 20 in a row (Feb 2027)
-- [ ] **v2:** catalog + search + cover recognition
-- [ ] **v3:** Billy Bass voice front end
-- [ ] v4+: loader/flipper, auto flip, more storage
-
-## Credits and license
-
-- **Thor** by Ángel L.M. — [thor.angel-lm.com](http://thor.angel-lm.com), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Modified Thor parts here are shared under the same license.
-- **billy-b-assistant** by Thokoop — see its own license (personal/educational use).
-- RADJ code: add a license (e.g. MIT) before publishing.
+Laptop: Ubuntu Server 24.04, http://radj.local:8000, SSH radj.local.
+udev names the board /dev/radj-board; cameras use /dev/v4l/by-id/; settings in an untracked config.yaml.
+Buttons and e-stop wire to the FLY board's spare inputs (no GPIO on a laptop).
+ML desktop: Ollama, faster-whisper and Piper as network services (v3), plus model training.
+7 Roadmap
+[ ] Slot-check CNN: dataset, baselines, fine-tune, report (Dec 2026)
+[ ] Print sleeve v16 + jaw blades v3; test docking by hand
+[ ] Print and assemble Thor; wire the FLY board; configure RepRapFirmware
+[ ] Laptop setup + FastAPI skeleton + web page
+[ ] v1: 20 consecutive fetch-and-return cycles (Feb 2027)
+[ ] v2: catalog, search, cover recognition
+[ ] v3: Billy Bass voice, offline
+[ ] v4+: loader/flipper, automatic flip, more storage
+8 References and credits
+S. Garrido-Jurado et al., "Automatic generation and detection of highly reliable fiducial markers under occlusion," Pattern Recognition, 47(6), 2014.
+A. Howard et al., "Searching for MobileNetV3," ICCV, 2019.
+R. Wightman, "PyTorch Image Models (timm)," GitHub, 2019.
+S. Robertson and H. Zaragoza, "The probabilistic relevance framework: BM25 and beyond," Found. Trends IR, 3(4), 2009.
+N. Reimers and I. Gurevych, "Sentence-BERT," EMNLP-IJCNLP, 2019.
+A. Radford et al., "Learning transferable visual models from natural language supervision," ICML, 2021.
+A. Radford et al., "Robust speech recognition via large-scale weak supervision," ICML, 2023.
+Thor by Ángel L.M. — thor.angel-lm.com, CC BY-SA 4.0; modified Thor parts here use the same license.
+billy-b-assistant by Thokoop — see its license (personal/educational use).
+RADJ code: add a license (e.g. MIT) before publishing.
